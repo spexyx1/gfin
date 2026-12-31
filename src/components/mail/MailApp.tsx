@@ -47,7 +47,11 @@ function useMailDocument(unread: number) {
   }, [unread]);
 }
 
-const htmlToText = (html: string) => new DOMParser().parseFromString(html, 'text/html').body.textContent ?? '';
+const htmlToText = (html: string) => {
+  const template = document.createElement('template');
+  template.innerHTML = html;
+  return template.content.textContent ?? '';
+};
 const bodyText = (m: MailMessage) => (m.body_text?.trim() ? m.body_text : htmlToText(m.body_html || ''));
 
 export function MailApp() {
@@ -108,6 +112,8 @@ function Inbox({ unread, refreshUnread, onSignOut, username }: InboxProps) {
   const [compose, setCompose] = useState<ComposeSeed | null>(null);
   const [composeKey, setComposeKey] = useState(0);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [recovering, setRecovering] = useState(false);
+  const [recoveryStatus, setRecoveryStatus] = useState('');
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [toast, setToast] = useState<{ msg: string; error: boolean } | null>(null);
   const [pending, setPending] = useState<PendingConfirm | null>(null);
@@ -116,7 +122,7 @@ function Inbox({ unread, refreshUnread, onSignOut, username }: InboxProps) {
 
   const defaultMailboxId = useMemo(() => {
     const senders = mailboxes.filter((m) => m.active);
-    return senders.find((m) => m.id === defaultFrom)?.id ?? senders.find((m) => m.address.startsWith('info@'))?.id ?? senders[0]?.id ?? '';
+    return senders.find((m) => m.address === 'info@ghetto.finance')?.id ?? senders.find((m) => m.id === defaultFrom)?.id ?? senders[0]?.id ?? '';
   }, [mailboxes, defaultFrom]);
 
   const showToast = (msg: string, error = false) => {
@@ -312,11 +318,12 @@ function Inbox({ unread, refreshUnread, onSignOut, username }: InboxProps) {
     const origin = m.direction === 'inbound' ? m.from_name ? `${m.from_name} <${m.from_address}>` : m.from_address : 'you';
     const text = bodyText(m);
     if (mode === 'forward') {
+      if (threadAtts.some((a) => a.message_id === m.id)) showToast('Attachments are not forwarded automatically. Download and attach them explicitly if needed.');
       setCompose({
         mailboxId: m.mailbox_id,
         subject: /^fwd?:/i.test(m.subject) ? m.subject : `Fwd: ${m.subject}`,
         body: `\n\n---------- Forwarded message ----------\nFrom: ${m.from_name ? `${m.from_name} <${m.from_address}>` : m.from_address}\nDate: ${formatFullDate(m.received_at || m.sent_at || m.created_at)}\nSubject: ${m.subject}\nTo: ${m.to_addresses.join(', ')}\n\n${text}`,
-        forwardAttachments: threadAtts.filter((a) => a.message_id === m.id),
+        forwardAttachments: [],
       });
     } else {
       const primary = m.direction === 'inbound' ? [m.reply_to || m.from_address] : m.to_addresses;
@@ -349,7 +356,34 @@ function Inbox({ unread, refreshUnread, onSignOut, username }: InboxProps) {
     }
   };
 
-  const title = filter.label ? filter.label : filter.address ? filter.address : FOLDER_LABELS[filter.folder];
+  const recoverMail = async () => {
+    if (!supabase || recovering) return;
+    setRecovering(true);
+    let completed = 0;
+    let failed = 0;
+    let after: string | null = null;
+    try {
+      do {
+        const { data, error } = await supabase.functions.invoke('email-inbound', { body: { action: 'list-recovery', after } });
+        if (error || !Array.isArray(data?.ids)) throw new Error('Could not list retained mail. Please try again.');
+        for (const emailId of data.ids) {
+          const result = await supabase.functions.invoke('email-inbound', { body: { action: 'recover', email_id: emailId } });
+          if (result.error || result.data?.ok !== true) failed++;
+          else completed++;
+          setRecoveryStatus(`Checked ${completed + failed} retained messages; ${failed} could not be recovered.`);
+          await new Promise(resolve => setTimeout(resolve, 600));
+        }
+        after = typeof data.after === 'string' ? data.after : null;
+      } while (after);
+      setRecoveryStatus(`Recovery finished: ${completed} messages recovered or already present; ${failed} failed. Only mail still retained by Resend can be recovered.`);
+      refreshUnread();
+      loadList(false);
+    } catch (error) {
+      setRecoveryStatus(error instanceof Error ? error.message : 'Recovery failed. Please try again.');
+    } finally { setRecovering(false); }
+  };
+
+  const title = filter.label ? filter.label : filter.address ? filter.address : filter.folder === 'inbox' ? 'info@ghetto.finance' : FOLDER_LABELS[filter.folder];
 
   return (
     <div className="h-[100dvh] flex flex-col bg-[#0b0b0c] text-neutral-100 font-sans antialiased">
@@ -374,6 +408,11 @@ function Inbox({ unread, refreshUnread, onSignOut, username }: InboxProps) {
         </div>
       </header>
 
+      <div className="flex flex-wrap items-center gap-3 border-b border-white/10 px-4 py-2 text-xs text-neutral-300">
+        <span className="mr-auto">Main inbox: info@ghetto.finance · Spam is permanently deleted after 14 days · Automatic image and file downloads are blocked</span>
+        <button disabled={recovering} onClick={recoverMail} className="rounded-lg border border-[#FFD700]/40 px-3 py-2 text-[#FFD700] hover:bg-[#FFD700]/10 disabled:opacity-50">{recovering ? 'Recovering retained mail…' : 'Recover retained mail'}</button>
+        {recoveryStatus && <p role="status" className="w-full text-neutral-300">{recoveryStatus}</p>}
+      </div>
       <div className="flex-1 min-h-0 flex relative">
         {sidebarOpen && <div className="lg:hidden fixed inset-0 z-30 bg-black/60 animate-[fadeIn_.2s_ease-out]" onClick={() => setSidebarOpen(false)} />}
         <div className={`fixed lg:static z-40 top-0 bottom-0 left-0 w-64 shrink-0 transition-transform duration-200 lg:translate-x-0 ${sidebarOpen ? 'translate-x-0' : '-translate-x-full'}`}>

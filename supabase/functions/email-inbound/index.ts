@@ -28,7 +28,7 @@ const checked = <T extends { error: unknown }>(result: T): T => {
 async function receivingApi(path: string): Promise<RecordData> {
   const key = Deno.env.get('RESEND_API_KEY');
   if (!key) throw new Error('Receiving API key missing');
-  const response = await fetch(`https://api.resend.com/emails/receiving/${path}`, {
+  const response = await fetch(`https://api.resend.com/emails/receiving${path.startsWith('?') ? '' : '/'}${path}`, {
     headers: { Authorization: `Bearer ${key}` }, redirect: 'error', signal: AbortSignal.timeout(20000),
   });
   if (!response.ok) throw new Error(`Receiving API returned ${response.status}`);
@@ -47,14 +47,37 @@ Deno.serve(async (req: Request) => {
     if (!secret) throw new Error('Webhook signing secret missing');
     const raw = await req.text();
     let verified: unknown;
-    try {
-      verified = new Webhook(secret).verify(raw, {
-        'svix-id': req.headers.get('svix-id') ?? '',
-        'svix-timestamp': req.headers.get('svix-timestamp') ?? '',
-        'svix-signature': req.headers.get('svix-signature') ?? '',
+    let requested: RecordData = {};
+    try { requested = object(JSON.parse(raw)); } catch { return json({ error: 'Invalid JSON' }, 400); }
+    if (requested.action === 'recover' || requested.action === 'list-recovery') {
+      const userClient = createClient(Deno.env.get('SUPABASE_URL') ?? '', Deno.env.get('SUPABASE_ANON_KEY') ?? '', {
+        global: { headers: { Authorization: req.headers.get('Authorization') ?? '' } },
       });
-    } catch {
-      return json({ error: 'Invalid webhook signature' }, 401);
+      const { data: user, error: authError } = await userClient.auth.getUser();
+      if (authError || !user.user) return json({ error: 'Not signed in' }, 401);
+      const { data: allowed, error: roleError } = await userClient.rpc('is_current_user_sitemaster');
+      if (roleError || allowed !== true) return json({ error: 'Not allowed' }, 403);
+      if (requested.action === 'list-recovery') {
+        const cursor = string(requested.after);
+        if (cursor && !/^[a-zA-Z0-9_-]{1,200}$/.test(cursor)) return json({ error: 'Invalid cursor' }, 400);
+        const list = await receivingApi(`?limit=50${cursor ? `&after=${encodeURIComponent(cursor)}` : ''}`);
+        if (!Array.isArray(list.data)) throw new Error('Recovery list missing');
+        const ids = list.data.map(item => string(object(item).id)).filter(Boolean);
+        const next = ids.at(-1);
+        if (list.has_more === true && (!next || next === cursor)) throw new Error('Invalid recovery pagination');
+        return json({ ids, after: list.has_more === true ? next : null });
+      }
+      verified = { type: 'email.received', data: { email_id: requested.email_id } };
+    } else {
+      try {
+        verified = new Webhook(secret).verify(raw, {
+          'svix-id': req.headers.get('svix-id') ?? '',
+          'svix-timestamp': req.headers.get('svix-timestamp') ?? '',
+          'svix-signature': req.headers.get('svix-signature') ?? '',
+        });
+      } catch {
+        return json({ error: 'Invalid webhook signature' }, 401);
+      }
     }
     const event = object(verified);
     admin = createClient(Deno.env.get('SUPABASE_URL') ?? '', Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '');
@@ -82,16 +105,23 @@ Deno.serve(async (req: Request) => {
     const emailId = string(email.email_id) || string(email.id) || string(data.email_id);
     if (!emailId || !/^[a-zA-Z0-9_-]{1,200}$/.test(emailId)) throw new Error('Received email ID missing or invalid');
     const known = checked(await admin.from('email_messages').select('id').eq('resend_id', emailId).maybeSingle()).data;
-    const envelope = addresses(email.received_for ?? data.received_for ?? email.delivered_to);
+    if (known && requested.action === 'recover') return await finish(known.id, 'Already stored');
+    let envelope = addresses(email.received_for ?? data.received_for ?? email.delivered_to);
     let recipients = addresses(email.to);
-    let deliveredTo = envelope[0]?.address || recipients.find(item => item.address.endsWith('@ghetto.finance'))?.address || recipients[0]?.address || '';
+    const actualRecipients = envelope.length ? envelope : recipients;
+    let deliveredTo = actualRecipients.find(item => item.address === 'info@ghetto.finance')?.address || actualRecipients.find(item => item.address.endsWith('@ghetto.finance'))?.address || actualRecipients[0]?.address || '';
     if (deliveredTo.includes('@') && !deliveredTo.endsWith('@ghetto.finance')) return await finish(undefined, 'Foreign recipient dropped');
     if (typeof email.html !== 'string' && typeof email.text !== 'string') {
       const full = await receivingApi(encodeURIComponent(emailId));
       if (!string(full.id) && !string(full.email_id)) throw new Error('Receiving API email missing');
       email = { ...email, ...full };
+      if (!envelope.length) envelope = addresses(full.received_for ?? full.delivered_to);
     }
     recipients = addresses(email.to);
+    if (!deliveredTo) {
+      const delivered = envelope.length ? envelope : recipients;
+      deliveredTo = delivered.find(item => item.address === 'info@ghetto.finance')?.address || delivered.find(item => item.address.endsWith('@ghetto.finance'))?.address || delivered[0]?.address || '';
+    }
     const headers: Record<string, string> = {};
     if (Array.isArray(email.headers)) {
       for (const item of email.headers) {
@@ -103,8 +133,8 @@ Deno.serve(async (req: Request) => {
     }
     deliveredTo = deliveredTo || address(headers['delivered-to'] || headers['x-delivered-to']).address || recipients.find(item => item.address.endsWith('@ghetto.finance'))?.address || recipients[0]?.address || '';
     if (deliveredTo.includes('@') && !deliveredTo.endsWith('@ghetto.finance')) return await finish(undefined, 'Foreign recipient dropped');
-    const mailbox = checked(await admin.from('email_mailboxes').select('id').eq('address', 'any@ghetto.finance').eq('active', true).maybeSingle()).data;
-    if (!mailbox) throw new Error('Catch-all mailbox unavailable');
+    const mailbox = checked(await admin.from('email_mailboxes').select('id').eq('address', 'info@ghetto.finance').eq('active', true).maybeSingle()).data;
+    if (!mailbox) throw new Error('Main mailbox unavailable');
     const from = address(email.from);
     if (!from.address.includes('@')) throw new Error('Sender missing');
     const messageHeader = stripAngle(headers['message-id'] || string(email.message_id));
@@ -158,26 +188,16 @@ Deno.serve(async (req: Request) => {
         const attachment = object(allAttachments[index]);
         const filename = string(attachment.filename) || 'attachment';
         const path = `inbound/${message.id}/${index}-${filename.replace(/[^\w.-]+/g, '_').slice(-120)}`;
-        const existing = checked(await admin.from('email_attachments').select('id').eq('message_id', message.id).eq('storage_path', path).limit(1).maybeSingle()).data;
-        if (existing) continue;
-        const url = new URL(string(attachment.download_url));
-        if (url.protocol !== 'https:' || url.username || url.password || (url.port && url.port !== '443') ||
-          !(url.hostname === 'cdn.resend.app' || url.hostname === 'cdn.resend.com' || url.hostname.endsWith('.amazonaws.com'))) {
-          throw new Error('Attachment download host not allowed');
-        }
-        if (Number(attachment.size) > 40 * 1024 * 1024) throw new Error('Attachment exceeds size limit');
-        const response = await fetch(url, { redirect: 'error', signal: AbortSignal.timeout(20000) });
-        if (!response.ok || Number(response.headers.get('content-length')) > 40 * 1024 * 1024) throw new Error('Attachment download failed');
-        const bytes = new Uint8Array(await response.arrayBuffer());
-        if (bytes.byteLength > 40 * 1024 * 1024) throw new Error('Attachment exceeds size limit');
         const contentType = string(attachment.content_type) || 'application/octet-stream';
-        checked(await admin.storage.from('email-attachments').upload(path, bytes, { contentType, upsert: true }));
         const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(path)));
         const hex = Array.from(digest.slice(0, 16), byte => byte.toString(16).padStart(2, '0')).join('');
         const attachmentId = `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+        const existing = checked(await admin.from('email_attachments').select('id').eq('id', attachmentId).maybeSingle()).data;
+        if (existing) continue;
         checked(await admin.from('email_attachments').upsert({
           id: attachmentId, message_id: message.id, filename, content_type: contentType,
-          size_bytes: bytes.byteLength, storage_path: path, content_id: string(attachment.content_id) || null,
+          size_bytes: Math.max(0, Math.min(2147483647, Number(attachment.size) || 0)), storage_path: '',
+          provider_attachment_id: string(attachment.id), content_id: string(attachment.content_id) || null,
         }, { onConflict: 'id' }));
         checked(await admin.from('email_messages').update({ has_attachments: true }).eq('id', message.id));
       }

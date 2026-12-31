@@ -167,6 +167,13 @@ export function ThreadView(p: Props) {
               <p className="text-xs text-amber-200/60 mt-1.5">Don't click links, download attachments, or reply with personal information.</p>
             </div>
           )}
+          {folder === 'spam' && (
+            <div className="mb-4 rounded-xl border border-amber-500/30 bg-amber-500/10 p-4 text-sm text-amber-200">
+              <p>{last.quarantine_reason || 'Marked as spam'}</p>
+              <p className="mt-1">Delivered to: {last.delivered_to || 'Unknown recipient'}</p>
+              <p className="mt-1">{last.spam_since ? `Automatically deleted after ${formatFullDate(new Date(Date.parse(last.spam_since) + 14 * 86400000).toISOString())}.` : 'Automatically deleted after 14 days.'} Restore with “Not spam” to keep it.</p>
+            </div>
+          )}
           <h1 className="text-xl sm:text-2xl font-semibold tracking-tight leading-tight">{last.subject || '(no subject)'}</h1>
           {(threadLabels.length > 0 || actionError) && (
             <div className="flex flex-wrap gap-1.5 mt-3">

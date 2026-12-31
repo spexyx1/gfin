@@ -6,3 +6,6 @@ verify_jwt = false
 
 [functions.email-inbound]
 verify_jwt = false
+
+[functions.email-attachment]
+verify_jwt = true

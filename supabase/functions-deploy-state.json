@@ -23,7 +23,7 @@
     },
     "email-inbound": {
       "hasChanged": false,
-      "hash": "f54e13879eda951f37d0d94a66e1f28799cff65131f998d731f1e1aa3f008602"
+      "hash": "0da9fe08dbd084d41e25d43d021f30027051ffb17a00890734a27117eff8220d"
     },
     "email-send": {
       "hasChanged": false,
@@ -52,6 +52,10 @@
     "webhook-worker": {
       "hasChanged": false,
       "hash": "3796939b29daee1f566fb45d5d3c04956b07a74ab2aa86f13e95bea2a93365e2"
+    },
+    "email-attachment": {
+      "hasChanged": false,
+      "hash": "e7b699ea9f96d2209761d5ed9e9e3751f7c9680f4b215ced668c697f22920c5b"
     }
   }
 }

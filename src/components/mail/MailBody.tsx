@@ -5,7 +5,30 @@ import { formatBytes } from './mailTypes';
 import { attachmentUrl } from './mailApi';
 import { ConfirmDialog } from './ConfirmDialog';
 
-const FRAME_BASE = `<meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="script-src 'none'; object-src 'none'; frame-src 'none'; form-action 'none'"><base target="_blank"><style>html,body{margin:0;padding:0;background:#fff;color:#111;font-family:-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif;font-size:14px;line-height:1.5;word-wrap:break-word}img{max-width:100%;height:auto}body{padding:16px}blockquote{border-left:3px solid #ddd;margin:0 0 0 4px;padding-left:12px;color:#555}</style>`;
+const FRAME_BASE = `<meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'none'; media-src 'none'; font-src 'none'; connect-src 'none'; style-src 'unsafe-inline'; script-src 'none'; object-src 'none'; frame-src 'none'; form-action 'none'; base-uri 'none'"><base target="_blank"><style>html,body{margin:0;padding:0;background:#fff;color:#111;font-family:-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif;font-size:14px;line-height:1.5;word-wrap:break-word}img{max-width:100%;height:auto}body{padding:16px}blockquote{border-left:3px solid #ddd;margin:0 0 0 4px;padding-left:12px;color:#555}</style>`;
+
+const safeMessageHtml = (html: string) => {
+  const template = document.createElement('template');
+  template.innerHTML = html;
+  template.content.querySelectorAll('script,style,link,meta,base,iframe,object,embed,img,picture,video,audio,source,svg,math,form,input,button,textarea,select').forEach(element => element.remove());
+  const allowed = new Set(['DIV', 'SPAN', 'P', 'BR', 'HR', 'B', 'STRONG', 'I', 'EM', 'U', 'S', 'A', 'UL', 'OL', 'LI', 'BLOCKQUOTE', 'PRE', 'CODE', 'TABLE', 'TBODY', 'THEAD', 'TFOOT', 'TR', 'TD', 'TH', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6']);
+  template.content.querySelectorAll('*').forEach(element => {
+    if (!allowed.has(element.tagName)) {
+      element.replaceWith(...Array.from(element.childNodes));
+      return;
+    }
+    const href = element.getAttribute('href') || '';
+    Array.from(element.attributes).forEach(attribute => element.removeAttribute(attribute.name));
+    if (element.tagName === 'A' && /^(https?:\/\/|mailto:)/i.test(href.trim())) {
+      element.setAttribute('href', href.trim());
+      element.setAttribute('target', '_blank');
+      element.setAttribute('rel', 'noopener noreferrer');
+    }
+  });
+  const container = document.createElement('div');
+  container.appendChild(template.content);
+  return container.innerHTML;
+};
 
 export function MailBody({ message }: { message: MailMessage }) {
   const frame = useRef<HTMLIFrameElement>(null);
@@ -34,18 +57,20 @@ export function MailBody({ message }: { message: MailMessage }) {
   }
 
   return (
+    <div>
+      <p className="mb-2 text-xs text-neutral-400">Images, tracking pixels and embedded files are blocked. Attachments download only after confirmation.</p>
     <iframe
       ref={frame}
       title="Message content"
       sandbox="allow-same-origin allow-popups allow-popups-to-escape-sandbox"
-      srcDoc={FRAME_BASE + html}
+      srcDoc={FRAME_BASE + safeMessageHtml(html)}
+      referrerPolicy="no-referrer"
       style={{ height }}
       className="w-full rounded-lg bg-white border-0"
     />
+    </div>
   );
 }
-
-const RISKY_TYPES = /executable|zip|rar|7z|tar|gz|script|ms-?dos|vnd\.microsoft|macro/i;
 
 export function AttachmentChips({ attachments, senderDomain }: { attachments: MailAttachment[]; senderDomain: string }) {
   const [busy, setBusy] = useState<string | null>(null);
@@ -56,7 +81,7 @@ export function AttachmentChips({ attachments, senderDomain }: { attachments: Ma
     setBusy(a.id);
     setError('');
     try {
-      const url = await attachmentUrl(a.storage_path, a.filename);
+      const url = await attachmentUrl(a.storage_path, a.filename, a.id);
       window.open(url, '_blank', 'noopener,noreferrer');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not open attachment');
@@ -66,12 +91,7 @@ export function AttachmentChips({ attachments, senderDomain }: { attachments: Ma
   };
 
   const request = (a: MailAttachment) => {
-    const risky = RISKY_TYPES.test(a.content_type) || /\.(zip|rar|7z|tar|gz|exe|scr|bat|cmd|js|jar|htm|html?|docm|xlsm|lnk|iso|apk)$/i.test(a.filename);
-    if (risky) {
-      setConfirmAtt(a);
-    } else {
-      open(a);
-    }
+    setConfirmAtt(a);
   };
 
   if (attachments.length === 0) return null;
@@ -105,7 +125,7 @@ export function AttachmentChips({ attachments, senderDomain }: { attachments: Ma
         <ConfirmDialog
           kind="warning"
           title="Download this attachment?"
-          body={`"${confirmAtt.filename}" contains a file type that can carry malware. Only open it if you trust the sender (${senderDomain || 'unknown sender'}) and expected this file.`}
+          body={`Download "${confirmAtt.filename}"? Any file, including an image, can be unsafe. Only continue if you trust the sender (${senderDomain || 'unknown sender'}) and expected this attachment.`}
           confirmLabel="Download anyway"
           onConfirm={() => {
             const a = confirmAtt;

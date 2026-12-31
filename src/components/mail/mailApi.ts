@@ -56,13 +56,18 @@ export async function fetchAttachments(messageIds: string[]): Promise<MailAttach
   if (messageIds.length === 0) return [];
   const { data, error } = await requireSupabase()
     .from('email_attachments')
-    .select('id, message_id, filename, content_type, size_bytes, storage_path, content_id')
+    .select('id, message_id, filename, content_type, size_bytes, storage_path, content_id, provider_attachment_id')
     .in('message_id', messageIds);
   if (error) fail(error, 'Could not load attachments');
   return (data ?? []) as MailAttachment[];
 }
 
-export async function attachmentUrl(path: string, download?: string) {
+export async function attachmentUrl(path: string, download?: string, attachmentId?: string) {
+  if (attachmentId) {
+    const { data, error } = await requireSupabase().functions.invoke('email-attachment', { body: { attachment_id: attachmentId, confirmed: true } });
+    if (error || typeof data?.url !== 'string') throw new Error('Could not retrieve attachment. It may no longer be available.');
+    return data.url as string;
+  }
   const { data, error } = await requireSupabase().storage.from(BUCKET).createSignedUrl(path, 300, download ? { download } : undefined);
   if (error || !data) fail(error, 'Could not open attachment');
   return data!.signedUrl;
@@ -95,7 +100,11 @@ export async function restoreMessages(messages: MailMessage[]) {
 export async function deleteForever(ids: string[]) {
   const client = requireSupabase();
   const atts = await fetchAttachments(ids);
-  if (atts.length) await client.storage.from(BUCKET).remove(atts.map((a) => a.storage_path));
+  const paths = atts.map((a) => a.storage_path).filter(Boolean);
+  if (paths.length) {
+    const { error: storageError } = await client.storage.from(BUCKET).remove(paths);
+    if (storageError) fail(storageError, 'Could not remove attachments');
+  }
   const { error } = await client.from('email_messages').delete().in('id', ids);
   if (error) fail(error, 'Could not delete message');
   await client.from('email_activity_log').insert(ids.map((id) => ({ action: 'deleted', details: { message_id: id } })));
@@ -179,7 +188,7 @@ export async function uploadAttachment(messageId: string, file: File): Promise<M
   const { data, error } = await client
     .from('email_attachments')
     .insert({ message_id: messageId, filename: file.name, content_type: file.type || 'application/octet-stream', size_bytes: file.size, storage_path: path })
-    .select('id, message_id, filename, content_type, size_bytes, storage_path, content_id')
+    .select('id, message_id, filename, content_type, size_bytes, storage_path, content_id, provider_attachment_id')
     .maybeSingle();
   if (error || !data) {
     await client.storage.from(BUCKET).remove([path]);
@@ -189,6 +198,7 @@ export async function uploadAttachment(messageId: string, file: File): Promise<M
 }
 
 export async function copyAttachment(messageId: string, source: MailAttachment): Promise<MailAttachment> {
+  if (!source.storage_path) throw new Error('This attachment is not stored locally. Download it explicitly, then attach the file to forward it.');
   const client = requireSupabase();
   const safeName = source.filename.replace(/[^\w.\-]+/g, '_').slice(-120) || 'file';
   const path = `outbound/${messageId}/${crypto.randomUUID()}-${safeName}`;
@@ -197,7 +207,7 @@ export async function copyAttachment(messageId: string, source: MailAttachment):
   const { data, error } = await client
     .from('email_attachments')
     .insert({ message_id: messageId, filename: source.filename, content_type: source.content_type, size_bytes: source.size_bytes, storage_path: path })
-    .select('id, message_id, filename, content_type, size_bytes, storage_path, content_id')
+    .select('id, message_id, filename, content_type, size_bytes, storage_path, content_id, provider_attachment_id')
     .maybeSingle();
   if (error || !data) fail(error, 'Could not attach file');
   return data as MailAttachment;

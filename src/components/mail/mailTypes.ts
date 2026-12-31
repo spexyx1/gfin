@@ -38,6 +38,8 @@ export interface MailMessage {
   is_starred: boolean;
   is_suspicious: boolean;
   suspicion_reasons: string[];
+  quarantine_reason: string | null;
+  spam_since: string | null;
   labels: string[];
   has_attachments: boolean;
   sent_at: string | null;
@@ -54,6 +56,7 @@ export interface MailAttachment {
   size_bytes: number;
   storage_path: string;
   content_id: string | null;
+  provider_attachment_id?: string | null;
 }
 
 export interface MailLabel {
