@@ -3,7 +3,7 @@
 ## Product intent & audience
 
 - Web app at `ghetto.finance` with a mail/login route at `/mail`
-- Mail application for `@ghetto.finance` users only; inbound mail from external domains is blocked
+- Mail application for `@ghetto.finance` users only; explicitly foreign domains blocked
 - Includes authentication with privileged `sitemaster` account
 - Starter project built on Node.js (V8 runtime) using Vite + React
 
@@ -22,19 +22,22 @@
 - Authentication uses named accounts (e.g., `sitemaster`) with password-based login verified server-side; never store credentials in memory
 - **Mail provider is Resend, not Maileroo** (user correction); Maileroo assumptions obsolete
 - Pipeline: Resend receives email for the domain → incoming-email webhook → server function "email-inbound" → stores messages in mail database
-- **Confirmed via Resend dashboard screenshot**: webhook is enabled and reachable, but the app rejects deliveries with **401 `{"error":"invalid token"}`** — caused by the custom shared-token check that doesn't match Resend's model
-- Receiver must verify Resend's webhook signing secret (no fixed/exposed secrets in code) instead of a custom token
-- **Resend payload nests the message inside `data.email`**; receiver's parsing expects top-level fields and must be fixed too
-- Receiver should log raw deliveries before processing and record failures for all message formats (earlier crashes before logging made empty logs inconclusive)
+- Confirmed via Resend dashboard screenshot: earlier deliveries failed with 401 `{"error":"invalid token"}` due to a custom shared-token check incompatible with Resend's model
+- **Fix implemented and deployed**: token check removed, replaced with Resend signing-secret verification (no fixed/exposed secrets in code), webhook address unchanged
+- Receiver now supports both message formats, including Resend's `data.email` nested payload; retrieves content and attachments
+- Duplicate protection added so retries/replays don't create duplicate messages
+- Receiver logs raw deliveries before processing and records failures for all message formats
 - Known internal addresses: `info@`, `yo@`, catch-all `any@`; replies from `@ghetto.finance` accepted
 - Mail app has Inbox and Trash; Trash retains items ~30 days and is user-emptiable
-- Messages missing a "delivered to" header route to `any@` (never lose mail); explicitly foreign domains still blocked
+- Messages missing a "delivered to" header route to `any@` (never lose mail); external senders remain allowed
 - Provider-level bounces for external senders not implemented; silent drop is current behavior
-- Planned fixes (not yet implemented, in plan mode): replace token check with Resend signing-secret verification, parse `data.email` structure preserving sender/recipient/content/attachments, route to `any@`, replay failed event, retry older failed deliveries without duplicates, fresh end-to-end tests to `info@` and `any@`
+- User instructed to click **Replay** on failed Resend events and send fresh test emails to `info@` and `any@`
 
 ## Open questions & assumptions
 
-- Real incoming mail blocked by the 401 token rejection; latest delivery cause now identified from the screenshot, but older December interruption cause still unknown
+- **Real Resend reception still unverified** after the fix; only simulated deliveries confirmed signed-check handling for both addresses
+- Recovery of previously failed deliveries (via Replay) pending
+- Cause of the original December delivery interruption still unknown
 - Need to verify stored signing secret matches the Resend webhook (secrets redacted)
 - Whether non-sitemaster accounts/roles exist beyond known mail addresses
 - Whether external sender domains should be allowlisted or get proper bounces (currently silent drop)
