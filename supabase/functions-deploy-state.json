@@ -21,6 +21,14 @@
       "hasChanged": false,
       "hash": "82a76f376edc64f7066c95c32e404a2729f6041cd8c621aa105e6acc32a4090d"
     },
+    "email-send": {
+      "hasChanged": false,
+      "hash": "5aa4f80d05b9c5b4cc85a06990837cf3bb436238e9e2763b22a8cb7ccc91ed6a"
+    },
+    "email-unsubscribe": {
+      "hasChanged": false,
+      "hash": "b5102be92ffddbc1ad68a76824a392cad4f840d0976f6e45ce7e49f4597d9d30"
+    },
     "merchant-api-disputes": {
       "hasChanged": false,
       "hash": "c585c7d3f03805c060e837621a122d48d185e25da39f43eca64bb733614a0eb7"
@@ -41,13 +49,9 @@
       "hasChanged": false,
       "hash": "3796939b29daee1f566fb45d5d3c04956b07a74ab2aa86f13e95bea2a93365e2"
     },
-    "email-send": {
+    "email-inbound": {
       "hasChanged": false,
-      "hash": "5aa4f80d05b9c5b4cc85a06990837cf3bb436238e9e2763b22a8cb7ccc91ed6a"
-    },
-    "email-unsubscribe": {
-      "hasChanged": false,
-      "hash": "b5102be92ffddbc1ad68a76824a392cad4f840d0976f6e45ce7e49f4597d9d30"
+      "hash": "02ef941a60b24454342ac58e7e62ec662a84e0b8187a7bcbb3096efa75641987"
     }
   }
 }

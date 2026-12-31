@@ -3,3 +3,6 @@ verify_jwt = true
 
 [functions.email-unsubscribe]
 verify_jwt = false
+
+[functions.email-inbound]
+verify_jwt = false
